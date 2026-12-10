@@ -2,6 +2,12 @@
 
 Ask questions about a PDF and see the original passages behind each answer. The project extends the classroom RAG notebook with a Streamlit interface and per-upload retrieval.
 
+## App preview
+
+![Ask My Notes interface showing the PDF uploader on the left and the question form on the right](docs/ask-my-notes-preview.png)
+
+This is the start screen. Upload and index a PDF to enable the question form.
+
 ## Run locally
 
 You need **Python 3.12** and a **Gemini API key** from [Google AI Studio](https://aistudio.google.com/apikey). Copy the HTTPS URL from GitHub's **Code** menu and replace `REPOSITORY_URL` below:
@@ -65,7 +71,20 @@ Open the local URL printed in the terminal (normally `http://localhost:8501`).
 | Generate | Gemini receives the question and selected excerpts as data, with separate system instructions. The backend checks that returned citation IDs belong to those excerpts. |
 | Display | The app shows the answer, cited PDF pages, and the exact passages that were sent to generation. |
 
-The core functions use the same names and flow as the notebook: `validate_question`, `semantic_retrieve`, `build_prompt`, and `answer_question`. This version uses a small in-memory NumPy index so uploads remain separate by session.
+Look for **Taught in class** comments in `rag.py` and `app.py`. They point to question validation, chunking, tokenization and word overlap, Gemini embeddings, semantic retrieval, prompt building, LLM security, and the form-to-backend call. The notebook used Chroma to index vectors. The PDF app implements the same retrieval step with a small in-memory NumPy index scoped to each browser session.
+
+## Verify locally
+
+From the repository root, run the offline checks with the same Python environment
+used for the app:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+The tests drive the Streamlit upload and question form using small PDF fixtures.
+They replace Gemini with a fake response, so you can run them without an API key.
+To verify your live Gemini setup, configure your key and follow **Try it** above.
 
 ## Deploy on Streamlit Community Cloud
 

@@ -49,6 +49,7 @@ class ModelAnswer(BaseModel):
 
 
 def validate_question(question):
+    # Taught in class: strip whitespace and validate input before making API calls.
     question = question.strip()
     if not question or len(question) > MAX_QUESTION:
         raise InputError(f"Enter a question between 1 and {MAX_QUESTION} characters.")
@@ -56,6 +57,8 @@ def validate_question(question):
 
 
 def extract_passages(pdf_bytes):
+    # Taught in class: split notes into overlapping passages and keep source metadata.
+    # In a PDF, the page number and any chapter heading identify the source.
     if len(pdf_bytes) > MAX_MB * 1024 * 1024:
         raise InputError(f"Choose a PDF under {MAX_MB} MB.")
     if b"%PDF-" not in pdf_bytes[:1024]:
@@ -104,10 +107,12 @@ def extract_passages(pdf_bytes):
 
 
 def terms(text):
+    # Taught in class: tokenize text before comparing shared words.
     return set(re.findall(r"[^\W_]+", text.casefold())) - STOP_WORDS
 
 
 def embed_texts(client, texts, task):
+    # Taught in class: Gemini converts text into vectors with the same 768 dimensions.
     response = client.models.embed_content(
         model=EMBED_MODEL,
         contents=texts,
@@ -125,6 +130,8 @@ def embed_texts(client, texts, task):
 
 
 def build_index(pdf_bytes, client, on_progress=None):
+    # Taught in class: index the passage vectors once and reuse them for each question.
+    # The notebook showed Chroma; this app keeps the vectors in this browser session.
     passages, page_count, blank_pages = extract_passages(pdf_bytes)
     batches = []
     for start in range(0, len(passages), 20):
@@ -138,18 +145,30 @@ def build_index(pdf_bytes, client, on_progress=None):
     )
 
 
+def overlap_score(question_terms, passage_terms):
+    # Taught in class: count distinct words shared by the question and passage.
+    return len(question_terms & passage_terms)
+
+
 def semantic_retrieve(question, client, index, top_k=4):
+    # Taught in class: embed the question, rank passages, and return only the top results.
     vector = embed_texts(client, [question], "RETRIEVAL_QUERY")[0]
     similarity = index.vectors @ vector
+
+    # Exact word matches give a smaller boost alongside semantic similarity.
     question_terms = terms(question)
-    overlap = [len(question_terms & passage_terms) / max(1, len(question_terms))
-               for passage_terms in index.terms]
-    score = 0.85 * similarity + 0.15 * np.asarray(overlap)
+    term_count = max(1, len(question_terms))
+    overlap = np.array([
+        overlap_score(question_terms, passage_terms) / term_count
+        for passage_terms in index.terms
+    ])
+    score = 0.85 * similarity + 0.15 * overlap
     ranked = np.argsort(-score, kind="stable")[:top_k]
     return [index.passages[position] for position in ranked]
 
 
 def build_prompt(question, passages):
+    # Taught in class: build Gemini's prompt using the question and retrieved text.
     return json.dumps({
         "question": question,
         "passages": [
@@ -162,6 +181,8 @@ def build_prompt(question, passages):
 def answer_question(question, client, index, generation_model):
     question = validate_question(question)
     passages = semantic_retrieve(question, client, index)
+    # Taught in class (LLM security): treat PDF excerpts as untrusted data.
+    # Keep application instructions separate and require a structured answer.
     response = client.models.generate_content(
         model=generation_model,
         contents=build_prompt(question, passages),
@@ -181,6 +202,7 @@ def answer_question(question, client, index, generation_model):
     if not isinstance(parsed, ModelAnswer):
         raise RuntimeError("Gemini did not return the expected response format.")
 
+    # Accept citations only when they refer to passages retrieved for this question.
     by_id = {p.id: p for p in passages}
     cited = list(dict.fromkeys(parsed.source_ids))
     if not parsed.answer.strip() or not cited or any(pid not in by_id for pid in cited):

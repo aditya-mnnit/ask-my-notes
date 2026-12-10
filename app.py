@@ -1,6 +1,7 @@
 import hashlib
 import logging
 import os
+from html import escape
 
 import streamlit as st
 from google import genai
@@ -24,20 +25,22 @@ st.set_page_config(page_title="Ask My Notes", page_icon="📘", layout="wide")
 
 st.html("""
 <style>
-.stMainBlockContainer {max-width: 75rem; padding-top: 2.5rem;}
+.stMainBlockContainer {max-width: 75rem; padding-top: 4.25rem;}
 .hero {
   padding: clamp(1.4rem, 4vw, 3rem); border: 1px solid #365366;
   border-radius: 1.5rem; margin-bottom: 1.8rem; color: #f1f5f9;
   background: radial-gradient(ellipse at 95% 4%, #24594f 0%, #17283b 53%, #142031 100%);
 }
-.hero .tag {color: #91e9d5; font-size: .76rem; font-weight: 800; letter-spacing: .16em;}
 .hero h1 {font-size: clamp(2.2rem, 6vw, 4.35rem); margin: .35rem 0; line-height: 1.1;}
 .hero p {color: #c3d3de; margin: .8rem 0 0; max-width: 44rem;}
+.readable {white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6;}
+.asked {color: #b8cbd8; font-size: .9rem; margin-bottom: .5rem;}
+.answer {font-size: 1.075rem; margin-bottom: .9rem;}
+.excerpt {color: #cbd9e3; font-size: .95rem;}
 </style>
 <div class="hero">
-  <div class="tag">PDF STUDY WORKSPACE</div>
   <h1>Ask My Notes</h1>
-  <p>Upload a PDF, ask a question, and open the pages that support the answer.</p>
+  <p>Upload a PDF, ask a question, and read the passages that support the answer.</p>
 </div>
 """)
 
@@ -52,6 +55,7 @@ def setting(name, default=""):
 
 
 def make_client():
+    # Taught in class: the server reads the Gemini key from secrets.
     key = setting("GEMINI_API_KEY")
     if not key or key == "YOUR_GEMINI_API_KEY":
         raise InputError("The app owner needs to configure GEMINI_API_KEY.")
@@ -74,6 +78,11 @@ def display_error(error):
         st.error("The request couldn't be completed. Try again or check the server logs.")
 
 
+def readable(text, style="excerpt"):
+    # Escape model and PDF text before displaying it in the browser.
+    st.html(f'<div class="readable {style}">{escape(text)}</div>')
+
+
 document_column, question_column = st.columns([2, 3], gap="large")
 
 with document_column:
@@ -92,7 +101,12 @@ with document_column:
             st.session_state.pop("index", None)
             st.session_state.pop("result", None)
 
-        if fingerprint and "index" not in st.session_state and st.button("Index document", type="primary"):
+        # Never show answers from a previous PDF after the upload changes.
+        index_action = st.empty()
+        index_clicked = st.session_state.get("index") is None and index_action.button(
+            "Index document", type="primary", disabled=not fingerprint
+        )
+        if index_clicked:
             progress = st.progress(0, text="Reading PDF…")
 
             def update_progress(done, total):
@@ -101,6 +115,7 @@ with document_column:
             try:
                 with make_client() as client:
                     st.session_state.index = build_index(pdf_bytes, client, update_progress)
+                index_action.empty()
             except Exception as error:
                 display_error(error)
             finally:
@@ -129,6 +144,7 @@ with question_column:
             )
             submitted = st.form_submit_button("Ask", type="primary", disabled=index is None)
 
+        # Taught in class (app integration): submit the form, call the backend, render its response.
         if submitted and index is not None:
             st.session_state.pop("result", None)
             try:
@@ -146,16 +162,16 @@ with question_column:
         if saved_result:
             asked, result = saved_result
             st.subheader("Answer")
-            st.text(asked)
-            st.text(result["answer"])
+            readable(asked, "asked")
+            readable(result["answer"], "answer")
             if result["sources"]:
                 st.markdown("**Cited pages**")
                 for passage in result["sources"]:
                     with st.expander(f"Page {passage.page} · {passage.id}"):
                         if passage.chapter:
-                            st.text(passage.chapter)
-                        st.text(passage.text)
+                            readable(passage.chapter, "asked")
+                        readable(passage.text)
             with st.expander("Which passages went to Gemini?"):
                 for passage in result["retrieved"]:
                     st.text(f"Page {passage.page} · {passage.id}")
-                    st.text(passage.text)
+                    readable(passage.text)
